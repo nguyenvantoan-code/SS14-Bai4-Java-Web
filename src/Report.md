@@ -1,85 +1,154 @@
-Phần 1 - Phân tích
-Luồng chạy hiện tại
-Order order = session.get(Order.class, orderId);
+1. Phân tích bài toán (I/O)
+   Input
 
-Nếu tìm thấy đơn hàng → tiếp tục
+Khi khách hàng nhấn "Mua ngay":
 
-Bước 1: Hủy đơn
-order.setStatus("CANCELLED");
-session.update(order);
-
-Lúc này trạng thái đơn đã được đưa vào session và có thể flush xuống DB.
-
-Bước 2: Hoàn kho
-Product product = session.get(Product.class, order.getProductId());
-
-Giả sử:
-
-order.getProductId() == null
-
-hoặc product không tồn tại
-
-→ xảy ra lỗi:
-NullPointerException
-
-hoặc
-
-IllegalArgumentException
-
-→ chương trình nhảy vào catch
-
-Nhưng vì không có Transaction nên:
-
-Code đang chạy kiểu từng lệnh độc lập (auto-commit ngầm)
-
-Nghĩa là
-Lệnh update Order có thể đã ghi xuống DB
-Lệnh update Product chưa chạy hoặc bị lỗi
-
-Kết quả:
-
-Order	Product Stock
-CANCELLED	Không được hoàn lại
-Thiệt hại gây ra
-
-Hệ thống hiểu rằng đơn đã hủy thành công nên:
-
-Khách hàng có thể được hoàn tiền
-Kho lại không tăng số lượng
-
-=> Sai lệch tồn kho thực tế
+productId
+customerId
+quantity
 
 Ví dụ:
 
-Kho còn:
+productId = 1
+customerId = 101
+quantity = 1
+Output mong đợi
+TH1: Còn hàng
 
-10 sản phẩm
+Hệ thống:
 
-Khách đặt:
+Tạo Order thành công
+Trừ kho thành công
+Commit transaction
 
-2 sản phẩm
+Kết quả:
 
-Kho giảm còn:
-8
+"Mua hàng thành công"
+TH2: Hết hàng
 
-Nếu hủy đơn mà rollback không xảy ra:
+Nếu stock < quantity
 
-Đơn chuyển CANCELLED
-Kho vẫn là 8
+Kết quả:
 
-Trong khi đúng phải là:
+"Hết hàng"
+TH3: Có tranh chấp đồng thời (Concurrency)
 
-10
+Ví dụ:
 
-=> thất thoát tồn kho logic, gây sai báo cáo bán hàng.
+2 thread cùng mua sản phẩm cuối cùng
 
-Thiếu các lệnh Transaction
+Kết quả:
 
-Cần có:
+"Hệ thống đang bận, vui lòng thử lại sau"
+2. Phân tích lỗi Over-selling
+   Tình huống nguy hiểm
 
-1. Khởi tạo transaction
-   Transaction tx = session.beginTransaction();
-2. Commit khi thành công
-3. tx.commit();
-3. Rollback khi lỗi
-   tx.rollback();
+Kho chỉ còn:
+
+stock = 1
+
+Nhưng có:
+
+Thread A
+Thread B
+
+cùng chạy.
+
+Nếu KHÔNG có locking
+Thread A đọc:
+stock = 1
+Thread B cũng đọc:
+stock = 1
+
+Cả hai đều thấy còn hàng.
+
+Sau đó:
+
+stock = stock - 1
+
+→ cả 2 cùng tạo order thành công.
+
+Kết quả:
+
+Kho thực tế	Đơn tạo
+1 máy	2 đơn
+
+=> BÁN LỐ (Over-selling)
+
+3. Đề xuất giải pháp
+
+Có 2 hướng phổ biến:
+
+Giải pháp	Ý tưởng
+Optimistic Lock	Dùng @Version
+Pessimistic Lock	Khóa dòng dữ liệu khi transaction chạy
+4. Chọn giải pháp
+   Đề xuất: Pessimistic Write Lock
+
+Vì Flash Sale có:
+
+Rất nhiều người truy cập cùng lúc
+Tỷ lệ tranh chấp cực cao
+
+→ dùng:
+
+LockMode.PESSIMISTIC_WRITE
+
+để khóa record sản phẩm.
+
+5. Ý tưởng hoạt động
+
+Khi Thread A đang mua:
+
+Product bị khóa
+Thread B phải chờ
+
+Sau khi A commit:
+
+Nếu còn hàng → B mua tiếp
+Nếu hết hàng → báo hết hàng
+
+=> Không thể bán lố.
+
+6. Flow xử lý Transaction
+   Bước 1
+
+Mở Session
+
+Bước 2
+
+Begin Transaction
+
+tx = session.beginTransaction();
+Bước 3
+
+Lấy Product bằng Pessimistic Lock
+
+LockMode.PESSIMISTIC_WRITE
+Bước 4
+
+Kiểm tra stock
+
+Nếu hết hàng
+rollback
+
+và trả:
+
+"Hết hàng"
+Bước 5
+
+Nếu còn hàng:
+
+Trừ stock
+Tạo Order
+Bước 6
+
+Commit transaction
+
+Bước 7
+
+Nếu có lỗi:
+
+rollback
+bắt exception
+trả thông báo thân thiện
