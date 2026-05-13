@@ -1,17 +1,8 @@
-package com.re.hackathong.ss14.Service;
+public class CartService {
 
-import com.re.hackathong.ss14.entity.Order;
-import com.re.hackathong.ss14.entity.Product;
-import org.hibernate.LockMode;
-import org.hibernate.Session;
-import org.hibernate.Transaction;
-import org.springframework.data.jpa.provider.HibernateUtils;
-
-public class FlashSaleService {
-
-    public String buyNow(Long productId,
-                         Long customerId,
-                         int quantity) {
+    public String reserveProduct(Long customerId,
+                                 Long productId,
+                                 int quantity) {
 
         Session session =
                 HibernateUtils.getSessionFactory().openSession();
@@ -20,10 +11,8 @@ public class FlashSaleService {
 
         try {
 
-            // Begin Transaction
             tx = session.beginTransaction();
 
-            // Khóa dòng dữ liệu sản phẩm
             Product product = session.get(
                     Product.class,
                     productId,
@@ -34,7 +23,6 @@ public class FlashSaleService {
                 return "Sản phẩm không tồn tại";
             }
 
-            // Kiểm tra tồn kho
             if (product.getStock() < quantity) {
 
                 tx.rollback();
@@ -42,38 +30,39 @@ public class FlashSaleService {
                 return "Hết hàng";
             }
 
-            // Trừ kho
+            // Trừ kho tạm
             product.setStock(
                     product.getStock() - quantity
             );
 
             session.update(product);
 
-            // Tạo order
+            // Tạo order pending
             Order order = new Order();
 
             order.setCustomerId(customerId);
             order.setProductId(productId);
             order.setQuantity(quantity);
-            order.setStatus("SUCCESS");
+
+            order.setStatus("PENDING");
+
+            order.setExpireTime(
+                    LocalDateTime.now().plusMinutes(15)
+            );
 
             session.save(order);
 
-            // Commit
             tx.commit();
 
-            return "Mua hàng thành công";
+            return "Giữ hàng thành công trong 15 phút";
 
         } catch (Exception e) {
 
-            // Rollback nếu lỗi
             if (tx != null) {
                 tx.rollback();
             }
 
-            System.out.println(e.getMessage());
-
-            return "Hệ thống đang bận, vui lòng thử lại sau";
+            return "Hệ thống bận, vui lòng thử lại";
 
         } finally {
 

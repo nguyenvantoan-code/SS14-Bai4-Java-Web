@@ -6,6 +6,8 @@ import jakarta.persistence.GenerationType;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.relational.core.mapping.Table;
 
+import java.time.LocalDateTime;
+
 @Entity
 @Table(name = "orders")
 public class Order {
@@ -21,6 +23,8 @@ public class Order {
     private int quantity;
 
     private String status;
+
+    private LocalDateTime expireTime;
 
     // getter setter
 }
